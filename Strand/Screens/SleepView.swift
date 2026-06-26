@@ -105,7 +105,7 @@ struct SleepView: View {
         // synchronously, so the very first frame already shows content (no empty-state flash).
         let key = dataKey
         let resolved: SleepModel? = (key == modelKey) ? model : buildModel()
-        ScreenScaffold(title: "Sleep", subtitle: "Last night, read in two seconds.",
+        ScreenScaffold(title: "Sleep", subtitle: "Sleep history, read in two seconds.",
                        // PERF (scroll): lazy column — byte-identical layout (LazyVStack == eager VStack
                        // alignment/spacing/header), builds trailing trend/ledger cards on demand. Combined
                        // with dropping the top-level LiveState observation (the sleep-mark card + the
@@ -1473,13 +1473,23 @@ struct SleepView: View {
                                   efficiency: nil, restingHr: nil, avgHrv: nil, stagesJSON: nil)
     }
 
+    private func isFreshLatestNight(_ session: CachedSleepSession?) -> Bool {
+        guard let session else { return false }
+        let cal = Calendar.current
+        let today = cal.startOfDay(for: Date())
+        let endDay = cal.startOfDay(for: Date(timeIntervalSince1970: TimeInterval(session.endTs)))
+        guard let gap = cal.dateComponents([.day], from: endDay, to: today).day else { return false }
+        return gap >= 0 && gap <= 2
+    }
+
     /// Header above the hypnogram with ◀/▶ to browse past nights. ◀ goes older (increasing offset),
     /// ▶ goes newer; each is disabled at its bound. The canonical SectionHeader carries the
     /// hierarchy so the hero reads like every other section. (#160)
     @ViewBuilder
     private func nightNavHeader(trailing: String) -> some View {
         let lastIndex = max(navDays.count - 1, 0)
-        let title: LocalizedStringKey = nightOffset == 0 ? "Last night"
+        let latestTitle: LocalizedStringKey = isFreshLatestNight(sessionRow(at: 0)) ? "Last night" : "Latest sleep"
+        let title: LocalizedStringKey = nightOffset == 0 ? latestTitle
             : (nightOffset == 1 ? "1 night ago" : "\(nightOffset) nights ago")
         VStack(alignment: .leading, spacing: NoopMetrics.cardInnerSpacing) {
             HStack(spacing: NoopMetrics.cardInnerSpacing) {

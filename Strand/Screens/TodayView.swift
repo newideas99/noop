@@ -218,6 +218,7 @@ struct TodayView: View {
     /// the data is stale enough that snapping the dashboard there on launch is more surprising than just
     /// showing an empty today, so we leave the user on today.
     static let autoLandMaxDaysBack = 14
+    private static let scoreCarryMaxDaysBack = 2
 
     /// Dashboard-card placeholder for a baseline-relative metric (Stress) still seeding its window — an
     /// honest "building your baseline" state rather than a bare dash (#706/#684). Rendered dimmed.
@@ -303,12 +304,9 @@ struct TodayView: View {
     static func lastScoredRecoveryDay(days: [DailyMetric], selectedDayKey: String,
                                       isToday: Bool, todayScored: Bool, isCalibrating: Bool) -> DailyMetric? {
         guard isToday, !todayScored, !isCalibrating else { return nil }
-        // Defensive future-day guard (#547): the carry-over must NEVER select a day after today's key, or a
-        // stray future-dated row (a bad-clock strap that slipped past the ingest gate / pre-heal DB) would
-        // surface as "last night · 12 Jul". `selectedDayKey` is today's logical-day key here (isToday), and
-        // yyyy-MM-dd compares lexicographically, so `$0.day < selectedDayKey` keeps only genuine prior days.
-        // Belt-and-suspenders on top of the gate + one-time heal — cheap and never wrong.
-        return days.last(where: { $0.recovery != nil && $0.day < selectedDayKey })
+        // Defensive future/stale-day guard: carry only a recent prior scored row. A stale historical import
+        // must not surface weeks later as "Last night".
+        return days.last(where: { $0.recovery != nil && Self.isFreshCarryDay($0.day, before: selectedDayKey) })
     }
 
     /// "Last night · <date>" stamp for the carried-over recovery row, keyed on that scored day's own
@@ -475,9 +473,21 @@ struct TodayView: View {
     private static let dayKeyParser: DateFormatter = {
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")
+        f.calendar = Calendar(identifier: .gregorian)
         f.dateFormat = "yyyy-MM-dd"
         return f
     }()
+
+    private static func isFreshCarryDay(_ priorDayKey: String, before selectedDayKey: String) -> Bool {
+        guard let prior = dayKeyParser.date(from: priorDayKey),
+              let selected = dayKeyParser.date(from: selectedDayKey) else { return false }
+        let cal = Calendar.current
+        guard let gap = cal.dateComponents([.day],
+                                           from: cal.startOfDay(for: prior),
+                                           to: cal.startOfDay(for: selected)).day else { return false }
+        return gap > 0 && gap <= scoreCarryMaxDaysBack
+    }
+
     /// "d MMM" for a stored `yyyy-MM-dd` day key, used by the carried-over Charge caption (#543). Falls
     /// back to the raw key if it can't be parsed so the caption is never empty.
     private static func lastChargeDateFmt(_ dayKey: String) -> String {
@@ -2676,9 +2686,10 @@ struct TodayView: View {
         // trend didn't track the score it sat under. Plot the SAME merged `sleep_performance` 0–100 series
         // the score reads instead, windowed to the trailing 14 calendar days like every other spark.
         sparks["sleep_performance"] = trailingWindow(restSeries, days: 14).map { $0.value }
-        // The selected day's Rest, falling back to the series tail only when today itself is selected —
-        // a navigated past day with no Rest row shows "—" rather than borrowing the newest value.
-        restScore = restByDay[selectedDayKey] ?? (selectedDayOffset == 0 ? restSeries.last?.value : nil)
+        // The selected day's Rest, falling back only to a recent prior tail when today itself is selected —
+        // a navigated past day with no Rest row, or a stale historical import, shows "—".
+        let recentRestTail = restSeries.last(where: { Self.isFreshCarryDay($0.day, before: selectedDayKey) })
+        restScore = restByDay[selectedDayKey] ?? (selectedDayOffset == 0 ? recentRestTail?.value : nil)
 
         // Component 4 — resolve the REAL per-day merge winner for the selected day's derived scores. The
         // cross-source resolver applies the SAME imported-WHOOP > NOOP-computed > Apple-Health precedence

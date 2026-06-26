@@ -32,6 +32,15 @@ final class TodayCarryOverTests: XCTestCase {
         XCTAssertEqual(carried?.recovery, 72)
     }
 
+    func testNothingCarried_whenPriorScoredDayIsStale() {
+        // A historical import can stop weeks ago while today remains current; that old score must not
+        // be relabelled as "Last night".
+        let days = [day("2026-05-01", recovery: 62), day("2026-06-26", recovery: nil)]
+        XCTAssertNil(TodayView.lastScoredRecoveryDay(
+            days: days, selectedDayKey: "2026-06-26",
+            isToday: true, todayScored: false, isCalibrating: false))
+    }
+
     func testNothingCarried_whenTodayIsAlreadyScored() {
         // Today's own value must win — never carry when there's a real today.
         let days = [day("2026-06-18", recovery: 72), day("2026-06-19", recovery: 55)]
